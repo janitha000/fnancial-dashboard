@@ -7,9 +7,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useWealth, WealthRecord, WealthMonth, sortWealthMonths } from "@/context/WealthContext";
-import { TargetVsActualChart } from "@/components/wealth/TargetVsActualChart";
+import { TargetVsActualChart, parseToCalendarYearMonth } from "@/components/wealth/TargetVsActualChart";
 import { PieChart, Pie, Cell, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
-import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles, Pencil, Check, X } from "lucide-react";
+import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles, Pencil, Check, X, Award, Flame, Activity, ArrowUpRight, ArrowDownRight, DollarSign, BarChart3 } from "lucide-react";
 
 const COLORS = ["#38bdf8", "#22c55e", "#eab308", "#94a3b8", "#ef4444", "#64748b", "#38bdf8", "#22c55e"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -316,6 +316,49 @@ export default function WealthPage() {
     }).sort((a,b) => b.current - a.current);
   }, [activeMonthRecord, prevMonthRecord]);
 
+  const prevMonthTotal = getMonthTotal(prevMonthRecord);
+  const monthVariancePct = activeMonthIndex > 0 && prevMonthTotal > 0 ? (monthVariance / prevMonthTotal) * 100 : null;
+
+  const monthMovers = useMemo(() => {
+    if (activeMonthIndex <= 0 || monthTableData.length === 0) return { topGainer: null, biggestDrag: null };
+    const gainers = monthTableData.filter(r => r.variance > 0).sort((a, b) => b.variance - a.variance);
+    const drags = monthTableData.filter(r => r.variance < 0).sort((a, b) => a.variance - b.variance);
+    return {
+      topGainer: gainers[0] || null,
+      biggestDrag: drags[0] || null,
+    };
+  }, [activeMonthIndex, monthTableData]);
+
+  const monthNdbMix = useMemo(() => {
+    const ndbRow = monthTableData.find(r => r.category === "NDB");
+    if (!ndbRow) return null;
+    const lkr = ndbRow.subRows.find(s => s.subCategory === "LKR")?.current || 0;
+    const usd = ndbRow.subRows.find(s => s.subCategory === "USD")?.current || 0;
+    const hasSplit = ndbRow.subRows.length > 0;
+    const ndbTotal = ndbRow.current;
+    return {
+      total: ndbTotal,
+      lkr,
+      usd,
+      hasSplit,
+      lkrPct: ndbTotal > 0 ? (lkr / ndbTotal) * 100 : 0,
+      usdPct: ndbTotal > 0 ? (usd / ndbTotal) * 100 : 0,
+      usdOfWealthPct: activeMonthTotal > 0 ? (usd / activeMonthTotal) * 100 : 0,
+    };
+  }, [monthTableData, activeMonthTotal]);
+
+  const monthTrailing3Avg = useMemo(() => {
+    if (activeMonthIndex <= 0) return null;
+    const startIdx = Math.max(1, activeMonthIndex - 2);
+    const deltas: number[] = [];
+    for (let i = startIdx; i <= activeMonthIndex; i++) {
+      deltas.push(getMonthTotal(sortedMonths[i]) - getMonthTotal(sortedMonths[i - 1]));
+    }
+    if (deltas.length === 0) return null;
+    const avg = deltas.reduce((s, d) => s + d, 0) / deltas.length;
+    return { avg, count: deltas.length };
+  }, [activeMonthIndex, sortedMonths]);
+
 
   // --- FY VIEW LOGIC ---
   const fyMonths = sortedMonths.filter(m => m.year === viewYear);
@@ -338,14 +381,31 @@ export default function WealthPage() {
   }
   
   const fyVariance = (prevFyTotal > 0 && fyTotal > 0) ? fyTotal - prevFyTotal : 0;
+  const fyVariancePct = prevFyTotal > 0 && fyTotal > 0 ? (fyVariance / prevFyTotal) * 100 : null;
 
   const fyTrendData = useMemo(() => fyMonths.map(m => ({ month: m.month, "Total Assets": getMonthTotal(m) })), [fyMonths]);
   
   const fyGainLossData = useMemo(() => fyMonths.map(m => {
     const glIdx = sortedMonths.findIndex(sm => sm.id === m.id);
     const pTotal = glIdx > 0 ? getMonthTotal(sortedMonths[glIdx - 1]) : getMonthTotal(m);
-    return { month: m.month, "Gain/Loss": getMonthTotal(m) - pTotal };
+    return { month: m.month, "Gain/Loss": getMonthTotal(m) - pTotal, hasPrior: glIdx > 0 };
   }), [fyMonths, sortedMonths]);
+
+  const fyStats = useMemo(() => {
+    const valid = fyGainLossData.filter(d => d.hasPrior);
+    if (valid.length === 0) return null;
+    const sum = valid.reduce((acc, d) => acc + d["Gain/Loss"], 0);
+    const avg = sum / valid.length;
+    const positiveCount = valid.filter(d => d["Gain/Loss"] > 0).length;
+    const sortedByGain = [...valid].sort((a, b) => b["Gain/Loss"] - a["Gain/Loss"]);
+    return {
+      avg,
+      positiveCount,
+      totalCount: valid.length,
+      best: sortedByGain[0],
+      worst: sortedByGain[sortedByGain.length - 1],
+    };
+  }, [fyGainLossData]);
 
   const fyCategories = useMemo(() => {
     const cats = new Set<string>();
@@ -446,6 +506,119 @@ export default function WealthPage() {
       return dataPoint;
     });
   }, [sortedMonths, fullCategories]);
+
+  const fullStats = useMemo(() => {
+    if (sortedMonths.length === 0) return null;
+    const totals = sortedMonths.map(m => ({
+      label: `${m.month} ${m.year}`,
+      total: getMonthTotal(m),
+      month: m,
+    }));
+    const first = totals[0];
+    const latest = totals[totals.length - 1];
+    const allTimeGrowth = latest.total - first.total;
+    const allTimeGrowthPct = first.total > 0 ? (allTimeGrowth / first.total) * 100 : 0;
+
+    let cagr: number | null = null;
+    if (sortedMonths.length >= 2 && first.total > 0 && latest.total > 0) {
+      const firstCal = parseToCalendarYearMonth(first.month.year, first.month.month);
+      const lastCal = parseToCalendarYearMonth(latest.month.year, latest.month.month);
+      const monthsElapsed = (lastCal.year - firstCal.year) * 12 + (lastCal.month - firstCal.month);
+      if (monthsElapsed >= 1) {
+        cagr = (Math.pow(latest.total / first.total, 12 / monthsElapsed) - 1) * 100;
+      }
+    }
+
+    const ath = totals.reduce((best, cur) => (cur.total > best.total ? cur : best), totals[0]);
+    const drawdown = latest.total - ath.total;
+    const drawdownPct = ath.total > 0 ? (drawdown / ath.total) * 100 : 0;
+    const isAtAth = latest.total >= ath.total;
+
+    const deltas = fullGainLossData.slice(1);
+    const avgMonthlyGain = deltas.length > 0
+      ? deltas.reduce((s, d) => s + d["Gain/Loss"], 0) / deltas.length
+      : 0;
+    const recent6 = deltas.slice(-6);
+    const trailing6MoAvg = recent6.length > 0
+      ? recent6.reduce((s, d) => s + d["Gain/Loss"], 0) / recent6.length
+      : 0;
+
+    const positiveMonths = deltas.filter(d => d["Gain/Loss"] > 0).length;
+    const winRate = deltas.length > 0 ? (positiveMonths / deltas.length) * 100 : 0;
+
+    const sortedDeltas = [...deltas].sort((a, b) => b["Gain/Loss"] - a["Gain/Loss"]);
+    const bestMonth = sortedDeltas[0] || null;
+    const worstMonth = sortedDeltas[sortedDeltas.length - 1] || null;
+
+    let currentStreak = 0;
+    let currentStreakType: "gain" | "loss" | "flat" = "flat";
+    if (deltas.length > 0) {
+      const lastVal = deltas[deltas.length - 1]["Gain/Loss"];
+      currentStreakType = lastVal > 0 ? "gain" : lastVal < 0 ? "loss" : "flat";
+      if (currentStreakType !== "flat") {
+        for (let i = deltas.length - 1; i >= 0; i--) {
+          const v = deltas[i]["Gain/Loss"];
+          if ((currentStreakType === "gain" && v > 0) || (currentStreakType === "loss" && v < 0)) {
+            currentStreak++;
+          } else {
+            break;
+          }
+        }
+      }
+    }
+
+    let longestPositiveStreak = 0;
+    let run = 0;
+    deltas.forEach(d => {
+      if (d["Gain/Loss"] > 0) {
+        run++;
+        if (run > longestPositiveStreak) longestPositiveStreak = run;
+      } else {
+        run = 0;
+      }
+    });
+
+    const latestEffective = getEffectiveRecords(latest.month.records);
+    const ndbRecords = latestEffective.filter(r => r.category === "NDB");
+    const ndbTotal = ndbRecords.reduce((s, r) => s + r.amount, 0);
+    const ndbLkr = ndbRecords.filter(r => r.subCategory === "LKR").reduce((s, r) => s + r.amount, 0);
+    const ndbUsd = ndbRecords.filter(r => r.subCategory === "USD").reduce((s, r) => s + r.amount, 0);
+    const hasNdbSplit = ndbRecords.some(r => r.subCategory !== "");
+
+    return {
+      firstLabel: first.label,
+      latestLabel: latest.label,
+      latestTotal: latest.total,
+      allTimeGrowth,
+      allTimeGrowthPct,
+      cagr,
+      athValue: ath.total,
+      athMonth: ath.label,
+      drawdown,
+      drawdownPct,
+      isAtAth,
+      avgMonthlyGain,
+      trailing6MoAvg,
+      recent6Count: recent6.length,
+      positiveMonths,
+      totalDeltaMonths: deltas.length,
+      winRate,
+      bestMonth,
+      worstMonth,
+      currentStreak,
+      currentStreakType,
+      longestPositiveStreak,
+      latestNdb: {
+        total: ndbTotal,
+        lkr: ndbLkr,
+        usd: ndbUsd,
+        hasSplit: hasNdbSplit,
+        lkrPct: ndbTotal > 0 ? (ndbLkr / ndbTotal) * 100 : 0,
+        usdPct: ndbTotal > 0 ? (ndbUsd / ndbTotal) * 100 : 0,
+        usdOfWealthPct: latest.total > 0 ? (ndbUsd / latest.total) * 100 : 0,
+      },
+    };
+  }, [sortedMonths, fullGainLossData]);
 
   if (!isLoaded) return <div className="flex h-[60vh] flex-col items-center justify-center space-y-4"><div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div></div>;
 
@@ -560,9 +733,19 @@ export default function WealthPage() {
 
                 <Card className="bg-white/5 border-white/10">
                   <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Variance (vs Prev Month)</CardTitle></CardHeader>
-                  <CardContent className="flex items-center gap-2">
+                  <CardContent>
                     {activeMonthIndex > 0 ? (
-                      <><div className={`text-3xl font-bold ${monthVariance >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{monthVariance > 0 ? '+' : ''}{monthVariance.toLocaleString()} <span className="text-base text-muted-foreground mr-2 font-medium">LKR</span></div>{monthVariance >= 0 ? <TrendingUp className="w-8 h-8 text-emerald-400" /> : <TrendingDown className="w-8 h-8 text-red-400" />}</>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <div className={`text-3xl font-bold ${monthVariance >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{monthVariance > 0 ? '+' : ''}{monthVariance.toLocaleString()} <span className="text-base text-muted-foreground mr-2 font-medium">LKR</span></div>
+                          {monthVariance >= 0 ? <TrendingUp className="w-7 h-7 text-emerald-400 shrink-0" /> : <TrendingDown className="w-7 h-7 text-red-400 shrink-0" />}
+                        </div>
+                        {monthVariancePct !== null && (
+                          <div className={`text-xs font-semibold ${monthVariancePct >= 0 ? 'text-emerald-400/80' : 'text-red-400/80'}`}>
+                            {monthVariancePct >= 0 ? '+' : ''}{monthVariancePct.toFixed(2)}% MoM
+                          </div>
+                        )}
+                      </div>
                     ) : (<div className="text-xl font-medium text-muted-foreground mt-2">No Prev Month data</div>)}
                   </CardContent>
                 </Card>
@@ -587,6 +770,109 @@ export default function WealthPage() {
                       </div>
                     ) : (
                       <div className="text-muted-foreground italic text-sm py-2">No assets recorded</div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* TOP MOVERS (MoM) */}
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Top Movers (MoM)</span>
+                      <Activity className="w-4 h-4 text-[#38bdf8]" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {activeMonthIndex > 0 ? (
+                      <>
+                        {monthMovers.topGainer ? (
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="flex items-center gap-1.5 font-medium text-white">
+                              <ArrowUpRight className="w-4 h-4 text-emerald-400" />
+                              {monthMovers.topGainer.category}
+                            </span>
+                            <span className="font-mono text-emerald-400 font-semibold">
+                              +{monthMovers.topGainer.variance.toLocaleString()}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-muted-foreground">No gainers this month</div>
+                        )}
+                        {monthMovers.biggestDrag ? (
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="flex items-center gap-1.5 font-medium text-white/80">
+                              <ArrowDownRight className="w-4 h-4 text-red-400" />
+                              {monthMovers.biggestDrag.category}
+                            </span>
+                            <span className="font-mono text-red-400 font-semibold">
+                              {monthMovers.biggestDrag.variance.toLocaleString()}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-emerald-400/70">No declining assets</div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="text-sm text-muted-foreground">Needs previous month</div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* NDB CURRENCY SPLIT */}
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>NDB Currency Split</span>
+                      <DollarSign className="w-4 h-4 text-sky-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {monthNdbMix && monthNdbMix.hasSplit ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-sky-300 font-semibold">LKR {monthNdbMix.lkrPct.toFixed(0)}%</span>
+                          <span className="text-emerald-300 font-semibold">USD {monthNdbMix.usdPct.toFixed(0)}%</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden flex">
+                          <div className="bg-sky-400 h-full" style={{ width: `${monthNdbMix.lkrPct}%` }} />
+                          <div className="bg-emerald-400 h-full" style={{ width: `${monthNdbMix.usdPct}%` }} />
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-muted-foreground font-mono">
+                          <span>{(monthNdbMix.lkr / 1_000_000).toFixed(2)}M</span>
+                          <span>USD = {monthNdbMix.usdOfWealthPct.toFixed(1)}% of wealth</span>
+                          <span>{(monthNdbMix.usd / 1_000_000).toFixed(2)}M</span>
+                        </div>
+                      </div>
+                    ) : monthNdbMix ? (
+                      <div className="text-xs text-muted-foreground">
+                        NDB total: <span className="text-white font-semibold">{monthNdbMix.total.toLocaleString()} LKR</span>. Use <span className="text-white">Split</span> in the table below to break down LKR &amp; USD.
+                      </div>
+                    ) : (
+                      <div className="text-sm text-muted-foreground">No NDB balance this month</div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* TRAILING 3-MONTH AVG GAIN/LOSS */}
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>{monthTrailing3Avg ? `${monthTrailing3Avg.count}-Mo Avg Pace` : "3-Mo Avg Pace"}</span>
+                      <BarChart3 className="w-4 h-4 text-purple-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {monthTrailing3Avg ? (
+                      <div>
+                        <div className={`text-2xl font-bold font-mono ${monthTrailing3Avg.avg >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {monthTrailing3Avg.avg >= 0 ? '+' : ''}{Math.round(monthTrailing3Avg.avg).toLocaleString()} <span className="text-xs text-muted-foreground font-sans">LKR/mo</span>
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1">
+                          Annualized run-rate: {monthTrailing3Avg.avg >= 0 ? '+' : ''}{((monthTrailing3Avg.avg * 12) / 1_000_000).toFixed(1)}M / yr
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-sm text-muted-foreground">Needs 2+ months</div>
                     )}
                   </CardContent>
                 </Card>
@@ -878,10 +1164,72 @@ export default function WealthPage() {
 
                 <Card className="bg-white/5 border-white/10">
                   <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">FY Variance (vs Prev FY ending)</CardTitle></CardHeader>
-                  <CardContent className="flex items-center gap-2">
+                  <CardContent>
                     {prevFyTotal > 0 ? (
-                      <><div className={`text-3xl font-bold ${fyVariance >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{fyVariance > 0 ? '+' : ''}{fyVariance.toLocaleString()} <span className="text-base text-muted-foreground mr-2 font-medium">LKR</span></div>{fyVariance >= 0 ? <TrendingUp className="w-8 h-8 text-emerald-400" /> : <TrendingDown className="w-8 h-8 text-red-400" />}</>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <div className={`text-3xl font-bold ${fyVariance >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{fyVariance > 0 ? '+' : ''}{fyVariance.toLocaleString()} <span className="text-base text-muted-foreground mr-2 font-medium">LKR</span></div>
+                          {fyVariance >= 0 ? <TrendingUp className="w-7 h-7 text-emerald-400 shrink-0" /> : <TrendingDown className="w-7 h-7 text-red-400 shrink-0" />}
+                        </div>
+                        {fyVariancePct !== null && (
+                          <div className={`text-xs font-semibold ${fyVariancePct >= 0 ? 'text-emerald-400/80' : 'text-red-400/80'}`}>
+                            {fyVariancePct >= 0 ? '+' : ''}{fyVariancePct.toFixed(1)}% YoY
+                          </div>
+                        )}
+                      </div>
                     ) : (<div className="text-xl font-medium text-muted-foreground mt-2">No Prev FY data</div>)}
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>FY Avg Monthly Gain</span>
+                      <BarChart3 className="w-4 h-4 text-[#38bdf8]" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {fyStats ? (
+                      <div>
+                        <div className={`text-2xl font-bold font-mono ${fyStats.avg >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {fyStats.avg >= 0 ? '+' : ''}{Math.round(fyStats.avg).toLocaleString()} <span className="text-xs text-muted-foreground font-sans">LKR/mo</span>
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1">
+                          {fyStats.positiveCount} / {fyStats.totalCount} positive months ({((fyStats.positiveCount / fyStats.totalCount) * 100).toFixed(0)}% win rate)
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-sm text-muted-foreground">Needs 2+ months</div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Best &amp; Worst Month (FY)</span>
+                      <Award className="w-4 h-4 text-amber-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-1.5">
+                    {fyStats ? (
+                      <>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-muted-foreground">Best: <span className="text-white font-semibold">{fyStats.best.month}</span></span>
+                          <span className="font-mono font-semibold text-emerald-400">
+                            {fyStats.best["Gain/Loss"] >= 0 ? '+' : ''}{(fyStats.best["Gain/Loss"] / 1_000_000).toFixed(2)}Mn
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-muted-foreground">Worst: <span className="text-white font-semibold">{fyStats.worst.month}</span></span>
+                          <span className={`font-mono font-semibold ${fyStats.worst["Gain/Loss"] >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                            {fyStats.worst["Gain/Loss"] >= 0 ? '+' : ''}{(fyStats.worst["Gain/Loss"] / 1_000_000).toFixed(2)}Mn
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-sm text-muted-foreground">Needs 2+ months</div>
+                    )}
                   </CardContent>
                 </Card>
 
@@ -1016,6 +1364,145 @@ export default function WealthPage() {
           </TabsContent>
 
           <TabsContent value="full" className="mt-6 space-y-6">
+            {fullStats && (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>All-Time Net Growth</span>
+                      <TrendingUp className="w-4 h-4 text-emerald-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className={`text-2xl font-bold font-mono ${fullStats.allTimeGrowth >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {fullStats.allTimeGrowth >= 0 ? '+' : ''}{(fullStats.allTimeGrowth / 1_000_000).toFixed(2)}Mn <span className="text-xs text-muted-foreground font-sans">LKR</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2">
+                      <span className={fullStats.allTimeGrowthPct >= 0 ? 'text-emerald-400/90 font-semibold' : 'text-red-400/90 font-semibold'}>
+                        {fullStats.allTimeGrowthPct >= 0 ? '+' : ''}{fullStats.allTimeGrowthPct.toFixed(1)}%
+                      </span>
+                      {fullStats.cagr !== null && (
+                        <span>• {fullStats.cagr.toFixed(1)}% CAGR</span>
+                      )}
+                      <span>({fullStats.firstLabel} → {fullStats.latestLabel})</span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>All-Time High &amp; Drawdown</span>
+                      <Award className="w-4 h-4 text-amber-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-2xl font-bold font-mono text-white">
+                      {(fullStats.athValue / 1_000_000).toFixed(2)}Mn <span className="text-xs text-muted-foreground font-sans">LKR</span>
+                    </div>
+                    <div className="text-xs mt-1 flex items-center justify-between">
+                      <span className="text-muted-foreground">Peak: {fullStats.athMonth}</span>
+                      {fullStats.isAtAth ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">At ATH</span>
+                      ) : (
+                        <span className="text-red-400 font-mono font-semibold">
+                          {fullStats.drawdownPct.toFixed(1)}% ({(fullStats.drawdown / 1_000_000).toFixed(2)}Mn)
+                        </span>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Monthly Wealth Velocity</span>
+                      <BarChart3 className="w-4 h-4 text-[#38bdf8]" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className={`text-2xl font-bold font-mono ${fullStats.avgMonthlyGain >= 0 ? 'text-[#38bdf8]' : 'text-red-400'}`}>
+                      {fullStats.avgMonthlyGain >= 0 ? '+' : ''}{Math.round(fullStats.avgMonthlyGain).toLocaleString()} <span className="text-xs text-muted-foreground font-sans">LKR/mo</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-1">
+                      Last {fullStats.recent6Count}m avg:{' '}
+                      <span className={`font-mono font-semibold ${fullStats.trailing6MoAvg >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {fullStats.trailing6MoAvg >= 0 ? '+' : ''}{(fullStats.trailing6MoAvg / 1_000_000).toFixed(2)}Mn/mo
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Monthly Win Rate</span>
+                      <Activity className="w-4 h-4 text-emerald-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-2xl font-bold font-mono text-white">
+                      {fullStats.winRate.toFixed(0)}% <span className="text-xs text-muted-foreground font-sans font-normal">({fullStats.positiveMonths}/{fullStats.totalDeltaMonths} months)</span>
+                    </div>
+                    {fullStats.bestMonth && fullStats.worstMonth && (
+                      <div className="text-xs text-muted-foreground mt-1 flex items-center justify-between gap-2">
+                        <span className="text-emerald-400 font-mono">Best: +{(fullStats.bestMonth["Gain/Loss"] / 1_000_000).toFixed(2)}M</span>
+                        <span className="text-red-400 font-mono">Worst: {(fullStats.worstMonth["Gain/Loss"] / 1_000_000).toFixed(2)}M</span>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Momentum &amp; Streak</span>
+                      <Flame className="w-4 h-4 text-orange-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className={`text-2xl font-bold ${fullStats.currentStreakType === 'gain' ? 'text-emerald-400' : fullStats.currentStreakType === 'loss' ? 'text-red-400' : 'text-muted-foreground'}`}>
+                      {fullStats.currentStreak > 0
+                        ? `${fullStats.currentStreak}-Month ${fullStats.currentStreakType === 'gain' ? 'Gain' : 'Drop'}`
+                        : "Flat"}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-1">
+                      Longest positive streak: <span className="text-white font-semibold">{fullStats.longestPositiveStreak} months</span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px]">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Latest NDB Currency Mix</span>
+                      <DollarSign className="w-4 h-4 text-sky-400" />
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {fullStats.latestNdb.hasSplit ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-sky-300 font-semibold">LKR {fullStats.latestNdb.lkrPct.toFixed(0)}%</span>
+                          <span className="text-emerald-300 font-semibold">USD {fullStats.latestNdb.usdPct.toFixed(0)}%</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden flex">
+                          <div className="bg-sky-400 h-full" style={{ width: `${fullStats.latestNdb.lkrPct}%` }} />
+                          <div className="bg-emerald-400 h-full" style={{ width: `${fullStats.latestNdb.usdPct}%` }} />
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          USD share of total wealth: <span className="text-white font-mono font-semibold">{fullStats.latestNdb.usdOfWealthPct.toFixed(1)}%</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-muted-foreground">
+                        Latest NDB ({fullStats.latestLabel}): <span className="text-white font-mono font-semibold">{(fullStats.latestNdb.total / 1_000_000).toFixed(2)}Mn</span> (not split yet)
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            )}
             <div className="grid gap-6">
               <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px] shadow-none">
                 <CardHeader><CardTitle className="flex items-center gap-2 text-[#f1f5f9]"><LineChartIcon className="w-5 h-5 text-[#38bdf8]" /> All-Time Assets Trend</CardTitle></CardHeader>
