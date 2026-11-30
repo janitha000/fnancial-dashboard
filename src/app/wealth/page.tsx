@@ -13,6 +13,7 @@ import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIc
 
 const COLORS = ["#38bdf8", "#22c55e", "#eab308", "#94a3b8", "#ef4444", "#64748b", "#38bdf8", "#22c55e"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const NDB_SUB_CATEGORIES = ["LKR", "USD"] as const;
 const YEARS = [
   "2024", "2025", "2026", "2027", "2028", "2029", "2030",
   "2024/2025", "2025/2026", "2026/2027", "2027/2028", "2028/2029", "2029/2030", "2030/2031"
@@ -48,6 +49,7 @@ export default function WealthPage() {
   const [uploadMonth, setUploadMonth] = useState<string>("Apr");
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [manualType, setManualType] = useState<string>("NDB");
+  const [manualSubCategory, setManualSubCategory] = useState<string>("LKR");
   const [manualAmount, setManualAmount] = useState<string>("");
 
   const [activeTab, setActiveTab] = useState<string>("month");
@@ -72,9 +74,10 @@ export default function WealthPage() {
     }
 
     const amount = parseFloat(manualAmount);
+    const subCategory = manualType === "NDB" ? manualSubCategory : "";
     const newRecord: WealthRecord = {
       category: manualType,
-      subCategory: "",
+      subCategory,
       amount: amount
     };
 
@@ -84,14 +87,18 @@ export default function WealthPage() {
     
     let updatedRecords: WealthRecord[] = [];
     if (existingMonth) {
-      // Check if we should update or append. 
-      // If the same category exists, we might want to update it.
-      const existingIdx = existingMonth.records.findIndex(r => r.category === manualType);
+      // Drop legacy flat record when transitioning a category to sub-categories
+      const baseRecords = subCategory
+        ? existingMonth.records.filter(r => !(r.category === manualType && r.subCategory === ""))
+        : existingMonth.records;
+      const existingIdx = baseRecords.findIndex(
+        r => r.category === manualType && r.subCategory === subCategory
+      );
       if (existingIdx >= 0) {
-        updatedRecords = [...existingMonth.records];
+        updatedRecords = [...baseRecords];
         updatedRecords[existingIdx] = newRecord;
       } else {
-        updatedRecords = [...existingMonth.records, newRecord];
+        updatedRecords = [...baseRecords, newRecord];
       }
     } else {
       updatedRecords = [newRecord];
@@ -147,18 +154,52 @@ export default function WealthPage() {
     const prevEffective = prevMonthRecord ? getEffectiveRecords(prevMonthRecord.records) : [];
 
     const currentGrouped: Record<string, number> = {};
-    currentEffective.forEach(r => { currentGrouped[r.category] = (currentGrouped[r.category] || 0) + r.amount; });
+    const currentSubGrouped: Record<string, Record<string, number>> = {};
+    currentEffective.forEach(r => {
+      currentGrouped[r.category] = (currentGrouped[r.category] || 0) + r.amount;
+      if (r.subCategory) {
+        if (!currentSubGrouped[r.category]) currentSubGrouped[r.category] = {};
+        currentSubGrouped[r.category][r.subCategory] = (currentSubGrouped[r.category][r.subCategory] || 0) + r.amount;
+      }
+    });
+
     const prevGrouped: Record<string, number> = {};
-    prevEffective.forEach(r => { prevGrouped[r.category] = (prevGrouped[r.category] || 0) + r.amount; });
+    const prevSubGrouped: Record<string, Record<string, number>> = {};
+    prevEffective.forEach(r => {
+      prevGrouped[r.category] = (prevGrouped[r.category] || 0) + r.amount;
+      if (r.subCategory) {
+        if (!prevSubGrouped[r.category]) prevSubGrouped[r.category] = {};
+        prevSubGrouped[r.category][r.subCategory] = (prevSubGrouped[r.category][r.subCategory] || 0) + r.amount;
+      }
+    });
 
     const allCategories = Array.from(new Set([...Object.keys(currentGrouped), ...Object.keys(prevGrouped)]));
     return allCategories.map(cat => {
       const currentVal = currentGrouped[cat] || 0;
       const prevVal = prevGrouped[cat] || 0;
       const variance = currentVal - prevVal;
+
+      const subNames = Array.from(new Set([
+        ...Object.keys(currentSubGrouped[cat] || {}),
+        ...Object.keys(prevSubGrouped[cat] || {})
+      ]));
+      const subRows = subNames.map(sub => {
+        const subCur = currentSubGrouped[cat]?.[sub] || 0;
+        const subPrev = prevSubGrouped[cat]?.[sub] || 0;
+        const subVar = subCur - subPrev;
+        return {
+          subCategory: sub,
+          current: subCur,
+          previous: subPrev,
+          variance: subVar,
+          percentChange: subPrev > 0 ? (subVar / subPrev) * 100 : 0
+        };
+      }).sort((a, b) => b.current - a.current);
+
       return {
         category: cat, current: currentVal, previous: prevVal, variance,
-        percentChange: prevVal > 0 ? (variance / prevVal) * 100 : 0
+        percentChange: prevVal > 0 ? (variance / prevVal) * 100 : 0,
+        subRows
       };
     }).sort((a,b) => b.current - a.current);
   }, [activeMonthRecord, prevMonthRecord]);
@@ -219,10 +260,26 @@ export default function WealthPage() {
   const fyEndingTableData = useMemo(() => {
     if (!latestFyMonth) return [];
     const currentGrouped: Record<string, number> = {};
-    getEffectiveRecords(latestFyMonth.records).forEach(r => currentGrouped[r.category] = (currentGrouped[r.category] || 0) + r.amount);
+    const currentSubGrouped: Record<string, Record<string, number>> = {};
+    getEffectiveRecords(latestFyMonth.records).forEach(r => {
+      currentGrouped[r.category] = (currentGrouped[r.category] || 0) + r.amount;
+      if (r.subCategory) {
+        if (!currentSubGrouped[r.category]) currentSubGrouped[r.category] = {};
+        currentSubGrouped[r.category][r.subCategory] = (currentSubGrouped[r.category][r.subCategory] || 0) + r.amount;
+      }
+    });
     
     const prevGrouped: Record<string, number> = {};
-    if (prevFyLatest) getEffectiveRecords(prevFyLatest.records).forEach(r => prevGrouped[r.category] = (prevGrouped[r.category] || 0) + r.amount);
+    const prevSubGrouped: Record<string, Record<string, number>> = {};
+    if (prevFyLatest) {
+      getEffectiveRecords(prevFyLatest.records).forEach(r => {
+        prevGrouped[r.category] = (prevGrouped[r.category] || 0) + r.amount;
+        if (r.subCategory) {
+          if (!prevSubGrouped[r.category]) prevSubGrouped[r.category] = {};
+          prevSubGrouped[r.category][r.subCategory] = (prevSubGrouped[r.category][r.subCategory] || 0) + r.amount;
+        }
+      });
+    }
 
     const allCategories = Array.from(new Set([...Object.keys(currentGrouped), ...Object.keys(prevGrouped)]));
     const total = getMonthTotal(latestFyMonth);
@@ -230,7 +287,25 @@ export default function WealthPage() {
     return allCategories.map(cat => {
       const c = currentGrouped[cat] || 0;
       const p = prevGrouped[cat] || 0;
-      return { category: cat, amount: c, previous: p, variance: c - p, percentChange: p > 0 ? ((c - p) / p) * 100 : 0, percentage: total > 0 ? (c / total) * 100 : 0 };
+
+      const subNames = Array.from(new Set([
+        ...Object.keys(currentSubGrouped[cat] || {}),
+        ...Object.keys(prevSubGrouped[cat] || {})
+      ]));
+      const subRows = subNames.map(sub => {
+        const subC = currentSubGrouped[cat]?.[sub] || 0;
+        const subP = prevSubGrouped[cat]?.[sub] || 0;
+        return {
+          subCategory: sub,
+          amount: subC,
+          previous: subP,
+          variance: subC - subP,
+          percentChange: subP > 0 ? ((subC - subP) / subP) * 100 : 0,
+          percentage: total > 0 ? (subC / total) * 100 : 0
+        };
+      }).sort((a, b) => b.amount - a.amount);
+
+      return { category: cat, amount: c, previous: p, variance: c - p, percentChange: p > 0 ? ((c - p) / p) * 100 : 0, percentage: total > 0 ? (c / total) * 100 : 0, subRows };
     }).sort((a,b) => b.amount - a.amount);
   }, [latestFyMonth, prevFyLatest]);
 
@@ -282,7 +357,7 @@ export default function WealthPage() {
             <CardDescription>Add or update a wealth record for a specific month.</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 bg-background/20 p-4 rounded-xl border border-white/5">
+            <div className={`grid grid-cols-1 ${manualType === "NDB" ? "md:grid-cols-5" : "md:grid-cols-4"} gap-4 mb-6 bg-background/20 p-4 rounded-xl border border-white/5`}>
               <div className="space-y-1">
                 <label className="text-xs text-muted-foreground ml-1">Year</label>
                 <Select value={uploadYear} onValueChange={(val) => { if(val) setUploadYear(val); }}>
@@ -308,6 +383,19 @@ export default function WealthPage() {
                   </SelectContent>
                 </Select>
               </div>
+              {manualType === "NDB" && (
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground ml-1">Section</label>
+                  <Select value={manualSubCategory} onValueChange={(val) => { if(val) setManualSubCategory(val); }}>
+                    <SelectTrigger className="w-full bg-background/50 border-white/10"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {NDB_SUB_CATEGORIES.map(sub => (
+                        <SelectItem key={sub} value={sub}>{sub}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div className="space-y-1">
                 <label className="text-xs text-muted-foreground ml-1">Amount (LKR)</label>
                 <div className="flex gap-2">
@@ -421,15 +509,31 @@ export default function WealthPage() {
                       </thead>
                       <tbody>
                         {monthTableData.map(row => (
-                          <tr key={row.category} className="border-b border-white/5 hover:bg-white/5 transition-colors">
-                            <td className="py-4 px-2 font-medium">{row.category}</td>
-                            <td className="py-4 px-2 text-right">{row.current.toLocaleString()} LKR</td>
-                            <td className="py-4 px-2 text-right text-muted-foreground">{row.previous > 0 ? row.previous.toLocaleString() + ' LKR' : '-'}</td>
-                            <td className={`py-4 px-2 text-right font-medium ${row.variance === 0 ? 'text-muted-foreground' : row.variance > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                               {row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()} LKR 
-                               {row.previous > 0 && <span className="text-xs ml-2 opacity-80">({row.variance > 0 ? '+' : ''}{row.percentChange.toFixed(1)}%)</span>}
-                            </td>
-                          </tr>
+                          <React.Fragment key={row.category}>
+                            <tr className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                              <td className="py-4 px-2 font-medium">{row.category}</td>
+                              <td className="py-4 px-2 text-right">{row.current.toLocaleString()} LKR</td>
+                              <td className="py-4 px-2 text-right text-muted-foreground">{row.previous > 0 ? row.previous.toLocaleString() + ' LKR' : '-'}</td>
+                              <td className={`py-4 px-2 text-right font-medium ${row.variance === 0 ? 'text-muted-foreground' : row.variance > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                 {row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()} LKR 
+                                 {row.previous > 0 && <span className="text-xs ml-2 opacity-80">({row.variance > 0 ? '+' : ''}{row.percentChange.toFixed(1)}%)</span>}
+                              </td>
+                            </tr>
+                            {row.subRows.map(sub => (
+                              <tr key={`${row.category}-${sub.subCategory}`} className="border-b border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors text-xs">
+                                <td className="py-2.5 pl-8 pr-2 text-muted-foreground font-medium flex items-center gap-2">
+                                  <span className="text-white/30">└</span>
+                                  <span>{row.category} — {sub.subCategory}</span>
+                                </td>
+                                <td className="py-2.5 px-2 text-right text-white/80">{sub.current.toLocaleString()} LKR</td>
+                                <td className="py-2.5 px-2 text-right text-muted-foreground">{sub.previous > 0 ? sub.previous.toLocaleString() + ' LKR' : '-'}</td>
+                                <td className={`py-2.5 px-2 text-right font-medium ${sub.variance === 0 ? 'text-muted-foreground' : sub.variance > 0 ? 'text-emerald-400/90' : 'text-red-400/90'}`}>
+                                  {sub.variance > 0 ? '+' : ''}{sub.variance.toLocaleString()} LKR
+                                  {sub.previous > 0 && <span className="ml-2 opacity-80">({sub.variance > 0 ? '+' : ''}{sub.percentChange.toFixed(1)}%)</span>}
+                                </td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
                         ))}
                       </tbody>
                     </table>
@@ -555,18 +659,35 @@ export default function WealthPage() {
                       </thead>
                       <tbody>
                         {fyEndingTableData.map((row, idx) => (
-                          <tr key={row.category} className="border-b border-white/5 hover:bg-white/5 transition-colors">
-                            <td className="py-4 px-2 font-medium flex items-center gap-2">
-                              <span className="w-3 h-3 rounded-full" style={{backgroundColor: COLORS[idx % COLORS.length]}}></span> {row.category}
-                            </td>
-                            <td className="py-4 px-2 text-right">{row.amount.toLocaleString()} LKR</td>
-                            <td className="py-4 px-2 text-right text-muted-foreground">{row.previous > 0 ? row.previous.toLocaleString() + ' LKR' : '-'}</td>
-                            <td className={`py-4 px-2 text-right font-medium ${row.variance === 0 ? 'text-muted-foreground' : row.variance > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                               {row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()} LKR 
-                               {row.previous > 0 && <span className="text-xs ml-2 opacity-80">({row.variance > 0 ? '+' : ''}{row.percentChange.toFixed(1)}%)</span>}
-                            </td>
-                            <td className="py-4 px-2 text-right font-medium text-primary bg-primary/5 rounded-r-lg">{row.percentage.toFixed(1)}%</td>
-                          </tr>
+                          <React.Fragment key={row.category}>
+                            <tr className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                              <td className="py-4 px-2 font-medium flex items-center gap-2">
+                                <span className="w-3 h-3 rounded-full" style={{backgroundColor: COLORS[idx % COLORS.length]}}></span> {row.category}
+                              </td>
+                              <td className="py-4 px-2 text-right">{row.amount.toLocaleString()} LKR</td>
+                              <td className="py-4 px-2 text-right text-muted-foreground">{row.previous > 0 ? row.previous.toLocaleString() + ' LKR' : '-'}</td>
+                              <td className={`py-4 px-2 text-right font-medium ${row.variance === 0 ? 'text-muted-foreground' : row.variance > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                 {row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()} LKR 
+                                 {row.previous > 0 && <span className="text-xs ml-2 opacity-80">({row.variance > 0 ? '+' : ''}{row.percentChange.toFixed(1)}%)</span>}
+                              </td>
+                              <td className="py-4 px-2 text-right font-medium text-primary bg-primary/5 rounded-r-lg">{row.percentage.toFixed(1)}%</td>
+                            </tr>
+                            {row.subRows.map(sub => (
+                              <tr key={`${row.category}-${sub.subCategory}`} className="border-b border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors text-xs">
+                                <td className="py-2.5 pl-9 pr-2 text-muted-foreground font-medium flex items-center gap-2">
+                                  <span className="text-white/30">└</span>
+                                  <span>{row.category} — {sub.subCategory}</span>
+                                </td>
+                                <td className="py-2.5 px-2 text-right text-white/80">{sub.amount.toLocaleString()} LKR</td>
+                                <td className="py-2.5 px-2 text-right text-muted-foreground">{sub.previous > 0 ? sub.previous.toLocaleString() + ' LKR' : '-'}</td>
+                                <td className={`py-2.5 px-2 text-right font-medium ${sub.variance === 0 ? 'text-muted-foreground' : sub.variance > 0 ? 'text-emerald-400/90' : 'text-red-400/90'}`}>
+                                  {sub.variance > 0 ? '+' : ''}{sub.variance.toLocaleString()} LKR
+                                  {sub.previous > 0 && <span className="ml-2 opacity-80">({sub.variance > 0 ? '+' : ''}{sub.percentChange.toFixed(1)}%)</span>}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-medium text-primary/80 bg-primary/5 rounded-r-lg">{sub.percentage.toFixed(1)}%</td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
                         ))}
                       </tbody>
                     </table>
