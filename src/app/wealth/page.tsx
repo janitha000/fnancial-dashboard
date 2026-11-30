@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { useWealth, WealthRecord, WealthMonth, sortWealthMonths } from "@/context/WealthContext";
 import { TargetVsActualChart } from "@/components/wealth/TargetVsActualChart";
 import { PieChart, Pie, Cell, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
-import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles } from "lucide-react";
+import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles, Pencil, Check, X } from "lucide-react";
 
 const COLORS = ["#38bdf8", "#22c55e", "#eab308", "#94a3b8", "#ef4444", "#64748b", "#38bdf8", "#22c55e"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -52,6 +52,12 @@ export default function WealthPage() {
   const [manualSubCategory, setManualSubCategory] = useState<string>("LKR");
   const [manualAmount, setManualAmount] = useState<string>("");
 
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editAmount, setEditAmount] = useState<string>("");
+  const [editNdbLkr, setEditNdbLkr] = useState<string>("");
+  const [editNdbUsd, setEditNdbUsd] = useState<string>("");
+  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
+
   const [activeTab, setActiveTab] = useState<string>("month");
   
   const sortedMonths = [...wealthMonths].sort(sortWealthMonths);
@@ -66,6 +72,10 @@ export default function WealthPage() {
       setViewYear(latestMonthRecord.year);
     }
   }, [latestMonthRecord, viewMonthId]);
+
+  React.useEffect(() => {
+    setEditingKey(null);
+  }, [viewMonthId]);
 
   const handleManualAdd = async () => {
     if (!manualAmount || isNaN(parseFloat(manualAmount))) {
@@ -138,6 +148,108 @@ export default function WealthPage() {
   const activeMonthIndex = sortedMonths.findIndex(m => m.id === viewMonthId);
   const prevMonthRecord = activeMonthIndex > 0 ? sortedMonths[activeMonthIndex - 1] : undefined;
   const monthVariance = activeMonthIndex > 0 ? activeMonthTotal - getMonthTotal(prevMonthRecord) : 0;
+
+  const startEditCategory = (
+    category: string,
+    currentVal: number,
+    subRows: { subCategory: string; current: number }[]
+  ) => {
+    if (category === "NDB") {
+      setEditingKey("NDB");
+      const lkrSub = subRows.find(s => s.subCategory === "LKR");
+      const usdSub = subRows.find(s => s.subCategory === "USD");
+      setEditNdbLkr(lkrSub ? String(lkrSub.current) : "");
+      setEditNdbUsd(usdSub ? String(usdSub.current) : "");
+    } else {
+      setEditingKey(category);
+      setEditAmount(String(currentVal));
+    }
+  };
+
+  const startEditSubCategory = (category: string, subCategory: string, currentVal: number) => {
+    setEditingKey(`${category}::${subCategory}`);
+    setEditAmount(String(currentVal));
+  };
+
+  const handleSaveCategoryEdit = async (category: string) => {
+    if (!activeMonthRecord) return;
+    setIsSavingEdit(true);
+    try {
+      let updatedRecords: WealthRecord[];
+      if (category === "NDB") {
+        const lkrVal = editNdbLkr.trim() === "" ? null : parseFloat(editNdbLkr);
+        const usdVal = editNdbUsd.trim() === "" ? null : parseFloat(editNdbUsd);
+        if ((lkrVal !== null && isNaN(lkrVal)) || (usdVal !== null && isNaN(usdVal))) return;
+        if (lkrVal === null && usdVal === null) return;
+
+        updatedRecords = activeMonthRecord.records.filter(r => r.category !== "NDB");
+        if (lkrVal !== null) {
+          updatedRecords.push({ category: "NDB", subCategory: "LKR", amount: lkrVal });
+        }
+        if (usdVal !== null) {
+          updatedRecords.push({ category: "NDB", subCategory: "USD", amount: usdVal });
+        }
+      } else {
+        const val = parseFloat(editAmount);
+        if (isNaN(val)) return;
+        const existingIdx = activeMonthRecord.records.findIndex(
+          r => r.category === category && r.subCategory === ""
+        );
+        if (existingIdx >= 0) {
+          updatedRecords = [...activeMonthRecord.records];
+          updatedRecords[existingIdx] = { category, subCategory: "", amount: val };
+        } else {
+          updatedRecords = [...activeMonthRecord.records, { category, subCategory: "", amount: val }];
+        }
+      }
+      await addMonthData(activeMonthRecord.year, activeMonthRecord.month, updatedRecords);
+      setEditingKey(null);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleSaveSubCategoryEdit = async (category: string, subCategory: string) => {
+    if (!activeMonthRecord) return;
+    const val = parseFloat(editAmount);
+    if (isNaN(val)) return;
+    setIsSavingEdit(true);
+    try {
+      const baseRecords = activeMonthRecord.records.filter(
+        r => !(r.category === category && r.subCategory === "")
+      );
+      const existingIdx = baseRecords.findIndex(
+        r => r.category === category && r.subCategory === subCategory
+      );
+      let updatedRecords: WealthRecord[];
+      if (existingIdx >= 0) {
+        updatedRecords = [...baseRecords];
+        updatedRecords[existingIdx] = { category, subCategory, amount: val };
+      } else {
+        updatedRecords = [...baseRecords, { category, subCategory, amount: val }];
+      }
+      await addMonthData(activeMonthRecord.year, activeMonthRecord.month, updatedRecords);
+      setEditingKey(null);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleDeleteRecord = async (category: string, subCategory?: string) => {
+    if (!activeMonthRecord) return;
+    setIsSavingEdit(true);
+    try {
+      const updatedRecords = activeMonthRecord.records.filter(r =>
+        subCategory !== undefined
+          ? !(r.category === category && r.subCategory === subCategory)
+          : r.category !== category
+      );
+      await addMonthData(activeMonthRecord.year, activeMonthRecord.month, updatedRecords);
+      setEditingKey(null);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
   const monthPieData = useMemo(() => {
     if (!activeMonthRecord) return [];
@@ -504,37 +616,242 @@ export default function WealthPage() {
                     <table className="w-full text-left text-sm whitespace-nowrap">
                       <thead>
                         <tr className="border-b border-white/10 text-muted-foreground">
-                          <th className="pb-3 px-2 font-medium">Asset</th><th className="pb-3 px-2 font-medium text-right">Current Amount</th><th className="pb-3 px-2 font-medium text-right">Previous Amount</th><th className="pb-3 px-2 font-medium text-right">Variance</th>
+                          <th className="pb-3 px-2 font-medium">Asset</th>
+                          <th className="pb-3 px-2 font-medium text-right">Current Amount</th>
+                          <th className="pb-3 px-2 font-medium text-right">Previous Amount</th>
+                          <th className="pb-3 px-2 font-medium text-right">Variance</th>
+                          <th className="pb-3 px-2 font-medium text-right w-28">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {monthTableData.map(row => (
-                          <React.Fragment key={row.category}>
-                            <tr className="border-b border-white/5 hover:bg-white/5 transition-colors">
-                              <td className="py-4 px-2 font-medium">{row.category}</td>
-                              <td className="py-4 px-2 text-right">{row.current.toLocaleString()} LKR</td>
-                              <td className="py-4 px-2 text-right text-muted-foreground">{row.previous > 0 ? row.previous.toLocaleString() + ' LKR' : '-'}</td>
-                              <td className={`py-4 px-2 text-right font-medium ${row.variance === 0 ? 'text-muted-foreground' : row.variance > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                 {row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()} LKR 
-                                 {row.previous > 0 && <span className="text-xs ml-2 opacity-80">({row.variance > 0 ? '+' : ''}{row.percentChange.toFixed(1)}%)</span>}
-                              </td>
-                            </tr>
-                            {row.subRows.map(sub => (
-                              <tr key={`${row.category}-${sub.subCategory}`} className="border-b border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors text-xs">
-                                <td className="py-2.5 pl-8 pr-2 text-muted-foreground font-medium flex items-center gap-2">
-                                  <span className="text-white/30">└</span>
-                                  <span>{row.category} — {sub.subCategory}</span>
+                        {monthTableData.map(row => {
+                          const isEditingRow = editingKey === row.category;
+                          const isEditingNdb = isEditingRow && row.category === "NDB";
+                          const parsedNdbSum =
+                            (editNdbLkr.trim() !== "" && !isNaN(parseFloat(editNdbLkr)) ? parseFloat(editNdbLkr) : 0) +
+                            (editNdbUsd.trim() !== "" && !isNaN(parseFloat(editNdbUsd)) ? parseFloat(editNdbUsd) : 0);
+
+                          return (
+                            <React.Fragment key={row.category}>
+                              <tr className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                                <td className="py-4 px-2 font-medium">{row.category}</td>
+                                <td className="py-4 px-2 text-right">
+                                  {isEditingRow && !isEditingNdb ? (
+                                    <Input
+                                      type="number"
+                                      value={editAmount}
+                                      onChange={(e) => setEditAmount(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") handleSaveCategoryEdit(row.category);
+                                        if (e.key === "Escape") setEditingKey(null);
+                                      }}
+                                      className="h-8 w-40 ml-auto text-right bg-background/60 border-white/20"
+                                      autoFocus
+                                    />
+                                  ) : (
+                                    `${row.current.toLocaleString()} LKR`
+                                  )}
                                 </td>
-                                <td className="py-2.5 px-2 text-right text-white/80">{sub.current.toLocaleString()} LKR</td>
-                                <td className="py-2.5 px-2 text-right text-muted-foreground">{sub.previous > 0 ? sub.previous.toLocaleString() + ' LKR' : '-'}</td>
-                                <td className={`py-2.5 px-2 text-right font-medium ${sub.variance === 0 ? 'text-muted-foreground' : sub.variance > 0 ? 'text-emerald-400/90' : 'text-red-400/90'}`}>
-                                  {sub.variance > 0 ? '+' : ''}{sub.variance.toLocaleString()} LKR
-                                  {sub.previous > 0 && <span className="ml-2 opacity-80">({sub.variance > 0 ? '+' : ''}{sub.percentChange.toFixed(1)}%)</span>}
+                                <td className="py-4 px-2 text-right text-muted-foreground">{row.previous > 0 ? row.previous.toLocaleString() + ' LKR' : '-'}</td>
+                                <td className={`py-4 px-2 text-right font-medium ${row.variance === 0 ? 'text-muted-foreground' : row.variance > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                   {row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()} LKR 
+                                   {row.previous > 0 && <span className="text-xs ml-2 opacity-80">({row.variance > 0 ? '+' : ''}{row.percentChange.toFixed(1)}%)</span>}
+                                </td>
+                                <td className="py-4 px-2 text-right">
+                                  {isEditingRow && !isEditingNdb ? (
+                                    <div className="flex items-center justify-end gap-1">
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-7 w-7 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10"
+                                        disabled={isSavingEdit}
+                                        onClick={() => handleSaveCategoryEdit(row.category)}
+                                        title="Save"
+                                      >
+                                        <Check className="w-4 h-4" />
+                                      </Button>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-7 w-7 text-muted-foreground hover:text-white hover:bg-white/10"
+                                        disabled={isSavingEdit}
+                                        onClick={() => setEditingKey(null)}
+                                        title="Cancel"
+                                      >
+                                        <X className="w-4 h-4" />
+                                      </Button>
+                                    </div>
+                                  ) : !isEditingNdb ? (
+                                    <div className="flex items-center justify-end gap-1">
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 px-2 text-xs text-muted-foreground hover:text-white hover:bg-white/10"
+                                        onClick={() => startEditCategory(row.category, row.current, row.subRows)}
+                                        title={row.category === "NDB" ? "Edit / Split NDB into LKR & USD" : `Edit ${row.category}`}
+                                      >
+                                        <Pencil className="w-3.5 h-3.5 mr-1" />
+                                        {row.category === "NDB" && row.subRows.length === 0 ? "Split" : "Edit"}
+                                      </Button>
+                                    </div>
+                                  ) : null}
                                 </td>
                               </tr>
-                            ))}
-                          </React.Fragment>
-                        ))}
+
+                              {isEditingNdb && (
+                                <tr className="border-b border-primary/20 bg-primary/5">
+                                  <td colSpan={5} className="p-4">
+                                    <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                                      <div className="flex flex-wrap items-end gap-4">
+                                        <div className="space-y-1">
+                                          <label className="text-xs text-muted-foreground block">NDB — LKR (LKR)</label>
+                                          <Input
+                                            type="number"
+                                            placeholder="0.00"
+                                            value={editNdbLkr}
+                                            onChange={(e) => setEditNdbLkr(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter") handleSaveCategoryEdit("NDB");
+                                              if (e.key === "Escape") setEditingKey(null);
+                                            }}
+                                            className="h-9 w-44 bg-background/60 border-white/20"
+                                            autoFocus
+                                          />
+                                        </div>
+                                        <div className="space-y-1">
+                                          <label className="text-xs text-muted-foreground block">NDB — USD (LKR)</label>
+                                          <Input
+                                            type="number"
+                                            placeholder="0.00"
+                                            value={editNdbUsd}
+                                            onChange={(e) => setEditNdbUsd(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter") handleSaveCategoryEdit("NDB");
+                                              if (e.key === "Escape") setEditingKey(null);
+                                            }}
+                                            className="h-9 w-44 bg-background/60 border-white/20"
+                                          />
+                                        </div>
+                                        <div className="text-xs pb-2 space-y-0.5">
+                                          <div className="text-muted-foreground">
+                                            New Total: <span className="font-bold text-white">{parsedNdbSum.toLocaleString()} LKR</span>
+                                          </div>
+                                          {row.current > 0 && parsedNdbSum !== row.current && (
+                                            <div className="text-amber-400">
+                                              Diff vs current ({row.current.toLocaleString()}): {parsedNdbSum - row.current > 0 ? "+" : ""}{(parsedNdbSum - row.current).toLocaleString()} LKR
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <Button
+                                          size="sm"
+                                          className="h-9 bg-primary text-primary-foreground font-semibold"
+                                          disabled={isSavingEdit}
+                                          onClick={() => handleSaveCategoryEdit("NDB")}
+                                        >
+                                          <Check className="w-4 h-4 mr-1" /> Save NDB
+                                        </Button>
+                                        <Button
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-9 border-white/10"
+                                          disabled={isSavingEdit}
+                                          onClick={() => setEditingKey(null)}
+                                        >
+                                          <X className="w-4 h-4 mr-1" /> Cancel
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+
+                              {!isEditingNdb && row.subRows.map(sub => {
+                                const subEditKey = `${row.category}::${sub.subCategory}`;
+                                const isEditingSub = editingKey === subEditKey;
+                                return (
+                                  <tr key={`${row.category}-${sub.subCategory}`} className="border-b border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors text-xs">
+                                    <td className="py-2.5 pl-8 pr-2 text-muted-foreground font-medium flex items-center gap-2">
+                                      <span className="text-white/30">└</span>
+                                      <span>{row.category} — {sub.subCategory}</span>
+                                    </td>
+                                    <td className="py-2.5 px-2 text-right text-white/80">
+                                      {isEditingSub ? (
+                                        <Input
+                                          type="number"
+                                          value={editAmount}
+                                          onChange={(e) => setEditAmount(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") handleSaveSubCategoryEdit(row.category, sub.subCategory);
+                                            if (e.key === "Escape") setEditingKey(null);
+                                          }}
+                                          className="h-7 w-36 ml-auto text-right text-xs bg-background/60 border-white/20"
+                                          autoFocus
+                                        />
+                                      ) : (
+                                        `${sub.current.toLocaleString()} LKR`
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-2 text-right text-muted-foreground">{sub.previous > 0 ? sub.previous.toLocaleString() + ' LKR' : '-'}</td>
+                                    <td className={`py-2.5 px-2 text-right font-medium ${sub.variance === 0 ? 'text-muted-foreground' : sub.variance > 0 ? 'text-emerald-400/90' : 'text-red-400/90'}`}>
+                                      {sub.variance > 0 ? '+' : ''}{sub.variance.toLocaleString()} LKR
+                                      {sub.previous > 0 && <span className="ml-2 opacity-80">({sub.variance > 0 ? '+' : ''}{sub.percentChange.toFixed(1)}%)</span>}
+                                    </td>
+                                    <td className="py-2.5 px-2 text-right">
+                                      {isEditingSub ? (
+                                        <div className="flex items-center justify-end gap-1">
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10"
+                                            disabled={isSavingEdit}
+                                            onClick={() => handleSaveSubCategoryEdit(row.category, sub.subCategory)}
+                                            title="Save"
+                                          >
+                                            <Check className="w-3.5 h-3.5" />
+                                          </Button>
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6 text-muted-foreground hover:text-white hover:bg-white/10"
+                                            disabled={isSavingEdit}
+                                            onClick={() => setEditingKey(null)}
+                                            title="Cancel"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </Button>
+                                        </div>
+                                      ) : (
+                                        <div className="flex items-center justify-end gap-1">
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6 text-muted-foreground hover:text-white hover:bg-white/10"
+                                            onClick={() => startEditSubCategory(row.category, sub.subCategory, sub.current)}
+                                            title={`Edit ${row.category} — ${sub.subCategory}`}
+                                          >
+                                            <Pencil className="w-3 h-3" />
+                                          </Button>
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6 text-muted-foreground hover:text-red-400 hover:bg-red-500/10"
+                                            disabled={isSavingEdit}
+                                            onClick={() => handleDeleteRecord(row.category, sub.subCategory)}
+                                            title={`Remove ${row.category} — ${sub.subCategory}`}
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </React.Fragment>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </CardContent>
