@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { useWealth, WealthRecord, WealthMonth, sortWealthMonths } from "@/context/WealthContext";
 import { TargetVsActualChart, parseToCalendarYearMonth } from "@/components/wealth/TargetVsActualChart";
 import { PieChart, Pie, Cell, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
-import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles, Pencil, Check, X, Award, Flame, Activity, ArrowUpRight, ArrowDownRight, DollarSign, BarChart3 } from "lucide-react";
+import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles, Pencil, Check, X, Award, Flame, Activity, ArrowUpRight, ArrowDownRight, DollarSign, BarChart3, Split } from "lucide-react";
 
 const COLORS = ["#38bdf8", "#22c55e", "#eab308", "#94a3b8", "#ef4444", "#64748b", "#38bdf8", "#22c55e"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -845,7 +845,7 @@ export default function WealthPage() {
                       </div>
                     ) : monthNdbMix ? (
                       <div className="text-xs text-muted-foreground">
-                        NDB total: <span className="text-white font-semibold">{monthNdbMix.total.toLocaleString()} LKR</span>. Use <span className="text-white">Split</span> in the table below to break down LKR &amp; USD.
+                        NDB total: <span className="text-white font-semibold">{monthNdbMix.total.toLocaleString()} LKR</span>. Click the split icon on NDB below to break down LKR &amp; USD.
                       </div>
                     ) : (
                       <div className="text-sm text-muted-foreground">No NDB balance this month</div>
@@ -906,7 +906,7 @@ export default function WealthPage() {
                           <th className="pb-3 px-2 font-medium text-right">Current Amount</th>
                           <th className="pb-3 px-2 font-medium text-right">Previous Amount</th>
                           <th className="pb-3 px-2 font-medium text-right">Variance</th>
-                          <th className="pb-3 px-2 font-medium text-right w-28">Actions</th>
+                          <th className="pb-3 px-2 font-medium text-right w-16"></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -971,13 +971,16 @@ export default function WealthPage() {
                                     <div className="flex items-center justify-end gap-1">
                                       <Button
                                         variant="ghost"
-                                        size="sm"
-                                        className="h-7 px-2 text-xs text-muted-foreground hover:text-white hover:bg-white/10"
+                                        size="icon"
+                                        className="h-7 w-7 text-muted-foreground hover:text-white hover:bg-white/10"
                                         onClick={() => startEditCategory(row.category, row.current, row.subRows)}
-                                        title={row.category === "NDB" ? "Edit / Split NDB into LKR & USD" : `Edit ${row.category}`}
+                                        title={row.category === "NDB" ? "Split / Edit NDB (LKR & USD)" : `Edit ${row.category}`}
                                       >
-                                        <Pencil className="w-3.5 h-3.5 mr-1" />
-                                        {row.category === "NDB" && row.subRows.length === 0 ? "Split" : "Edit"}
+                                        {row.category === "NDB" ? (
+                                          <Split className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        )}
                                       </Button>
                                     </div>
                                   ) : null}
