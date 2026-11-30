@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useWealth, WealthRecord, WealthMonth, sortWealthMonths } from "@/context/WealthContext";
 import { TargetVsActualChart } from "@/components/wealth/TargetVsActualChart";
-import { PieChart, Pie, Cell, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { PieChart, Pie, Cell, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 import { Trash2, TrendingUp, TrendingDown, PieChart as PieIcon, Table as TableIcon, ChevronLeft, ChevronRight, LineChart as LineChartIcon, Sparkles } from "lucide-react";
 
 const COLORS = ["#38bdf8", "#22c55e", "#eab308", "#94a3b8", "#ef4444", "#64748b", "#38bdf8", "#22c55e"];
@@ -623,7 +623,22 @@ export default function WealthPage() {
                       <LineChart data={fullGainLossData} margin={{ top: 20, right: 30, left: 20, bottom: 5 }}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
                         <XAxis dataKey="month" stroke="#64748b" fontSize={11} tickLine={false} axisLine={false} style={{ fontFamily: "'IBM Plex Mono', monospace" }} />
-                        <YAxis stroke="#64748b" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(val) => `${(val/1000000).toFixed(1)}M`} domain={['auto', 'auto']} style={{ fontFamily: "'IBM Plex Mono', monospace" }} />
+                        <YAxis
+                          stroke="#64748b"
+                          fontSize={11}
+                          tickLine={false}
+                          axisLine={false}
+                          domain={[-2000000, 2000000]}
+                          ticks={[-2000000, -1000000, 0, 1000000, 2000000]}
+                          allowDataOverflow={true}
+                          tickFormatter={(val) => {
+                            const mn = val / 1000000;
+                            if (mn === 0) return "0";
+                            return `${mn > 0 ? "+" : ""}${mn}Mn`;
+                          }}
+                          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                        />
+                        <ReferenceLine y={0} stroke="rgba(255,255,255,0.2)" strokeDasharray="3 3" />
                         <Tooltip formatter={(val: any) => val.toLocaleString() + ' LKR'} contentStyle={{backgroundColor: '#242932', borderColor: 'rgba(255,255,255,0.1)', borderRadius: '8px', color: '#f1f5f9', fontFamily: "'IBM Plex Mono', monospace"}} />
                         <Line type="monotone" dataKey="Gain/Loss" stroke="rgba(255,255,255,0.15)" strokeWidth={2} dot={renderGainLossDot} activeDot={{ r: 6, fill: '#f1f5f9', strokeWidth: 0 }} />
                       </LineChart>
