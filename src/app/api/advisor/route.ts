@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
 import { checkAuth } from "@/actions/auth";
 import {
   buildAdvisorSystemInstruction,
   type FinancialSnapshot,
 } from "@/lib/advisor-context";
-
-const ADVISOR_MODEL = "gemini-4-hydrogen";
+import {
+  PRIMARY_ADVISOR_MODEL,
+  withModelFallback,
+} from "@/lib/gemini-advisor";
 
 export async function GET() {
   const isAuthenticated = await checkAuth();
@@ -16,7 +17,7 @@ export async function GET() {
 
   return NextResponse.json({
     configured: Boolean(process.env.GEMINI_API_KEY),
-    model: ADVISOR_MODEL,
+    model: PRIMARY_ADVISOR_MODEL,
   });
 }
 
@@ -56,17 +57,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Message is required" }, { status: 400 });
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   const systemInstruction = buildAdvisorSystemInstruction(body.snapshot);
 
   try {
-    const stream = await ai.interactions.create({
-      model: ADVISOR_MODEL,
-      input: message,
-      system_instruction: systemInstruction,
-      previous_interaction_id: body.previousInteractionId || undefined,
-      stream: true,
-    });
+    const { result: stream, model: usedModel } = await withModelFallback(
+      apiKey,
+      (ai, model) =>
+        ai.interactions.create({
+          model,
+          input: message,
+          system_instruction: systemInstruction,
+          previous_interaction_id: body.previousInteractionId || undefined,
+          stream: true,
+        })
+    );
 
     const encoder = new TextEncoder();
 
@@ -78,6 +82,8 @@ export async function POST(request: Request) {
           );
         };
 
+        sendEvent({ type: "meta", model: usedModel });
+
         try {
           for await (const event of stream) {
             if (event.event_type === "interaction.created") {
@@ -85,6 +91,7 @@ export async function POST(request: Request) {
                 sendEvent({
                   type: "meta",
                   interactionId: event.interaction.id,
+                  model: usedModel,
                 });
               }
             } else if (event.event_type === "step.delta") {
@@ -98,6 +105,7 @@ export async function POST(request: Request) {
               sendEvent({
                 type: "done",
                 interactionId: event.interaction?.id,
+                model: usedModel,
                 usage: event.interaction?.usage ?? null,
               });
             }

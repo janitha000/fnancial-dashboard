@@ -1,20 +1,19 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
 import { checkAuth } from "@/actions/auth";
 import {
   buildAdvisorSystemInstruction,
   type FinancialSnapshot,
   type HealthAuditResult,
 } from "@/lib/advisor-context";
-
-const ADVISOR_MODEL = "gemini-4-hydrogen";
+import { withModelFallback } from "@/lib/gemini-advisor";
 
 const AUDIT_SCHEMA = {
   type: "object",
   properties: {
     healthScore: {
       type: "number",
-      description: "Overall financial health score from 0 to 100 based on savings rate, debt load, passive income coverage, and diversification.",
+      description:
+        "Overall financial health score from 0 to 100 based on savings rate, debt load, passive income coverage, and diversification.",
     },
     grade: {
       type: "string",
@@ -99,20 +98,22 @@ export async function POST(request: Request) {
     );
   }
 
-  const ai = new GoogleGenAI({ apiKey });
-
   try {
-    const interaction = await ai.interactions.create({
-      model: ADVISOR_MODEL,
-      system_instruction: buildAdvisorSystemInstruction(snapshot),
-      input: `Perform a concise, data-driven executive financial health audit for ${snapshot.scope.user} in FY ${snapshot.scope.financialYear}. Ground every point in the actual numbers from the live snapshot. Return valid JSON matching the requested schema.`,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: AUDIT_SCHEMA,
-      },
-      store: false,
-    });
+    const { result: interaction, model: usedModel } = await withModelFallback(
+      apiKey,
+      (ai, model) =>
+        ai.interactions.create({
+          model,
+          system_instruction: buildAdvisorSystemInstruction(snapshot),
+          input: `Perform a concise, data-driven executive financial health audit for ${snapshot.scope.user} in FY ${snapshot.scope.financialYear}. Ground every point in the actual numbers from the live snapshot. Return valid JSON matching the requested schema.`,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: AUDIT_SCHEMA,
+          },
+          store: false,
+        })
+    );
 
     const rawText = interaction.output_text;
     if (!rawText) {
@@ -123,7 +124,7 @@ export async function POST(request: Request) {
     }
 
     const audit = JSON.parse(rawText) as HealthAuditResult;
-    return NextResponse.json({ audit, model: ADVISOR_MODEL });
+    return NextResponse.json({ audit, model: usedModel });
   } catch (err) {
     const errorMessage =
       err instanceof Error ? err.message : "Failed to generate financial audit";

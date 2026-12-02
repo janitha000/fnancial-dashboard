@@ -466,6 +466,7 @@ export function FinancialAdvisor() {
       }
 
       setAudit(data.audit);
+      if (data.model) setModelName(data.model);
       setIsConfigured(true);
     } catch (err) {
       setAuditError(
@@ -533,8 +534,9 @@ export function FinancialAdvisor() {
           if (!dataLine) continue;
 
           const payload = JSON.parse(dataLine.slice(6));
-          if (payload.type === "meta" && payload.interactionId) {
-            setInteractionId(payload.interactionId);
+          if (payload.type === "meta") {
+            if (payload.interactionId) setInteractionId(payload.interactionId);
+            if (payload.model) setModelName(payload.model);
           } else if (payload.type === "delta" && payload.text) {
             setMessages((prev) =>
               prev.map((m) =>
