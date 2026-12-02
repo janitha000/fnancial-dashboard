@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Wallet, CreditCard, Receipt, TrendingUp, Landmark, BarChart2 } from "lucide-react";
+import { LayoutDashboard, Wallet, CreditCard, Receipt, TrendingUp, Landmark, BarChart2, Sparkles } from "lucide-react";
 
 export function Navbar() {
   const pathname = usePathname();
@@ -15,6 +15,7 @@ export function Navbar() {
     { name: "Taxes", href: "/taxes", icon: Receipt },
     { name: "Stocks", href: "/stocks", icon: BarChart2 },
     { name: "Wealth", href: "/wealth", icon: TrendingUp },
+    { name: "AI Advisor", href: "/advisor", icon: Sparkles },
   ];
 
   return (
