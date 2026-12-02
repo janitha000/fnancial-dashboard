@@ -133,3 +133,14 @@ LIVE FINANCIAL SNAPSHOT (Scope: ${snapshot.scope.user} | FY ${snapshot.scope.fin
 ${JSON.stringify(snapshot, null, 2)}
 \`\`\``;
 }
+
+export function buildGeminiWebPrompt(
+  snapshot: FinancialSnapshot,
+  request: string
+): string {
+  return `${buildAdvisorSystemInstruction(snapshot)}
+
+---
+USER REQUEST:
+${request}`;
+}

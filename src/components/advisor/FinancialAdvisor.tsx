@@ -32,6 +32,9 @@ import {
   Activity,
   Bot,
   Link2,
+  ExternalLink,
+  Copy,
+  Check,
 } from "lucide-react";
 import { useIncome } from "@/context/IncomeContext";
 import { useExpenses } from "@/context/ExpenseContext";
@@ -44,9 +47,10 @@ import {
 } from "@/context/TaxContext";
 import { useStocks } from "@/context/StocksContext";
 import { useWealth } from "@/context/WealthContext";
-import type {
-  FinancialSnapshot,
-  HealthAuditResult,
+import {
+  buildGeminiWebPrompt,
+  type FinancialSnapshot,
+  type HealthAuditResult,
 } from "@/lib/advisor-context";
 
 type FilterUser = "Household" | "Janitha" | "Vindya";
@@ -104,6 +108,10 @@ export function FinancialAdvisor() {
   const [auditModel, setAuditModel] = useState<string | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
+
+  // Gemini Web handoff feedback
+  const [webNotice, setWebNotice] = useState<string | null>(null);
+  const [copiedOnly, setCopiedOnly] = useState(false);
 
   const isLoaded =
     incomeLoaded &&
@@ -449,6 +457,45 @@ export function FinancialAdvisor() {
     setChatError(null);
   };
 
+  const handleOpenInGeminiWeb = async (requestText: string) => {
+    if (!snapshot) return;
+    const fullPrompt = buildGeminiWebPrompt(snapshot, requestText);
+
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(fullPrompt);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+
+    const encoded = encodeURIComponent(fullPrompt);
+    const url =
+      encoded.length <= 6000
+        ? `https://gemini.google.com/app?prompt=${encoded}`
+        : "https://gemini.google.com/app";
+
+    window.open(url, "_blank", "noopener,noreferrer");
+
+    setWebNotice(
+      copied
+        ? "Opened Gemini Web in a new tab and copied your full financial prompt to the clipboard. Press Ctrl+V in Gemini if it doesn't auto-fill."
+        : "Opened Gemini Web in a new tab. Use 'Copy Prompt' if Gemini doesn't auto-fill from the URL."
+    );
+  };
+
+  const handleCopyPrompt = async (requestText: string) => {
+    if (!snapshot) return;
+    const fullPrompt = buildGeminiWebPrompt(snapshot, requestText);
+    try {
+      await navigator.clipboard.writeText(fullPrompt);
+      setCopiedOnly(true);
+      setTimeout(() => setCopiedOnly(false), 2500);
+    } catch {
+      setChatError("Unable to copy to clipboard in this browser.");
+    }
+  };
+
   const handleRunAudit = async () => {
     if (!snapshot || isAuditing) return;
     setIsAuditing(true);
@@ -767,6 +814,23 @@ export function FinancialAdvisor() {
         </div>
       )}
 
+      {/* ─── Gemini Web Handoff Notice ─── */}
+      {webNotice && (
+        <div className="flex items-center justify-between gap-3 rounded-[8px] bg-[#38bdf8]/10 border border-[#38bdf8]/30 px-4 py-3 text-xs text-[#bae6fd]">
+          <div className="flex items-center gap-2">
+            <ExternalLink className="h-4 w-4 text-[#38bdf8] shrink-0" />
+            <span>{webNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWebNotice(null)}
+            className="text-[#94a3b8] hover:text-[#f1f5f9] shrink-0 text-[11px]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* ─── Structured Financial Health Audit ─── */}
       <Card className="bg-[#1c2026] border-[rgba(255,255,255,0.07)] rounded-[10px] shadow-none">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -780,23 +844,40 @@ export function FinancialAdvisor() {
               prioritized actions for {filterUser} ({selectedYear}).
             </CardDescription>
           </div>
-          <Button
-            onClick={handleRunAudit}
-            disabled={isAuditing || !snapshot}
-            className="bg-[#38bdf8] hover:bg-[#38bdf8]/90 text-[#0f172a] font-medium gap-2 shrink-0"
-            size="sm"
-          >
-            {isAuditing ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Auditing...
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-4 w-4" />{" "}
-                {audit ? "Refresh Audit" : "Run AI Health Audit"}
-              </>
-            )}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                handleOpenInGeminiWeb(
+                  `Perform a comprehensive executive financial health audit for ${filterUser} in FY ${selectedYear}. Include: (1) an overall Financial Health Score out of 100 and grade, (2) a crisp executive summary, (3) top 3 data-backed strengths, (4) top 3 risks or watchpoints, and (5) 3 prioritized action items with High/Medium/Low impact ratings.`
+                )
+              }
+              disabled={!snapshot}
+              className="border-[rgba(255,255,255,0.12)] bg-[#14171c] hover:bg-[#242932] text-[#e2e8f0] gap-1.5"
+              size="sm"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-[#38bdf8]" />
+              Open in Gemini Web
+            </Button>
+            <Button
+              onClick={handleRunAudit}
+              disabled={isAuditing || !snapshot}
+              className="bg-[#38bdf8] hover:bg-[#38bdf8]/90 text-[#0f172a] font-medium gap-2"
+              size="sm"
+            >
+              {isAuditing ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" /> Auditing...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />{" "}
+                  {audit ? "Refresh Audit" : "Run AI Health Audit"}
+                </>
+              )}
+            </Button>
+          </div>
         </CardHeader>
 
         {auditError && (
@@ -1049,33 +1130,82 @@ export function FinancialAdvisor() {
               e.preventDefault();
               handleSendMessage();
             }}
-            className="flex items-end gap-2 pt-2 border-t border-[rgba(255,255,255,0.07)]"
+            className="space-y-2.5 pt-2 border-t border-[rgba(255,255,255,0.07)]"
           >
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendMessage();
-                }
-              }}
-              placeholder={`Ask about ${filterUser}'s ${selectedYear} cash flow, loans, taxes, stocks, or wealth...`}
-              rows={2}
-              disabled={isSending}
-              className="flex-1 resize-none rounded-[8px] bg-[#14171c] border border-[rgba(255,255,255,0.1)] px-3.5 py-2.5 text-sm text-[#f1f5f9] placeholder:text-[#64748b] focus:outline-none focus:border-[#38bdf8]/60 disabled:opacity-50"
-            />
-            <Button
-              type="submit"
-              disabled={isSending || !input.trim()}
-              className="h-[60px] px-4 bg-[#38bdf8] hover:bg-[#38bdf8]/90 text-[#0f172a] font-medium"
-            >
-              {isSending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-            </Button>
+            <div className="flex items-end gap-2">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSendMessage();
+                  }
+                }}
+                placeholder={`Ask about ${filterUser}'s ${selectedYear} cash flow, loans, taxes, stocks, or wealth...`}
+                rows={2}
+                disabled={isSending}
+                className="flex-1 resize-none rounded-[8px] bg-[#14171c] border border-[rgba(255,255,255,0.1)] px-3.5 py-2.5 text-sm text-[#f1f5f9] placeholder:text-[#64748b] focus:outline-none focus:border-[#38bdf8]/60 disabled:opacity-50"
+              />
+              <Button
+                type="submit"
+                disabled={isSending || !input.trim()}
+                className="h-[60px] px-4 bg-[#38bdf8] hover:bg-[#38bdf8]/90 text-[#0f172a] font-medium"
+                title="Send via Gemini API"
+              >
+                {isSending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-[#64748b]">
+                Save API quota by launching your question + live financial snapshot directly in Gemini Web.
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={!snapshot}
+                  onClick={() =>
+                    handleCopyPrompt(
+                      input.trim() ||
+                        `Analyze my ${selectedYear} financial position across income, expenses, loans, taxes, stocks, and wealth, and give me your top actionable recommendations.`
+                    )
+                  }
+                  className="h-7 text-xs text-[#94a3b8] hover:text-[#f1f5f9] gap-1.5"
+                >
+                  {copiedOnly ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#22c55e]" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copy Full Prompt
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!snapshot}
+                  onClick={() =>
+                    handleOpenInGeminiWeb(
+                      input.trim() ||
+                        `Analyze my ${selectedYear} financial position across income, expenses, loans, taxes, stocks, and wealth, and give me your top actionable recommendations.`
+                    )
+                  }
+                  className="h-7 text-xs border-[rgba(255,255,255,0.12)] bg-[#14171c] hover:bg-[#242932] text-[#e2e8f0] gap-1.5"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-[#38bdf8]" />
+                  Open in Gemini Web
+                </Button>
+              </div>
+            </div>
           </form>
         </CardContent>
       </Card>
