@@ -55,6 +55,7 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  model?: string;
   isStreaming?: boolean;
 }
 
@@ -100,6 +101,7 @@ export function FinancialAdvisor() {
 
   // Audit state
   const [audit, setAudit] = useState<HealthAuditResult | null>(null);
+  const [auditModel, setAuditModel] = useState<string | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
 
@@ -466,7 +468,10 @@ export function FinancialAdvisor() {
       }
 
       setAudit(data.audit);
-      if (data.model) setModelName(data.model);
+      if (data.model) {
+        setAuditModel(data.model);
+        setModelName(data.model);
+      }
       setIsConfigured(true);
     } catch (err) {
       setAuditError(
@@ -536,7 +541,14 @@ export function FinancialAdvisor() {
           const payload = JSON.parse(dataLine.slice(6));
           if (payload.type === "meta") {
             if (payload.interactionId) setInteractionId(payload.interactionId);
-            if (payload.model) setModelName(payload.model);
+            if (payload.model) {
+              setModelName(payload.model);
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, model: payload.model } : m
+                )
+              );
+            }
           } else if (payload.type === "delta" && payload.text) {
             setMessages((prev) =>
               prev.map((m) =>
@@ -547,6 +559,14 @@ export function FinancialAdvisor() {
             );
           } else if (payload.type === "done") {
             if (payload.interactionId) setInteractionId(payload.interactionId);
+            if (payload.model) {
+              setModelName(payload.model);
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, model: payload.model } : m
+                )
+              );
+            }
           } else if (payload.type === "error") {
             throw new Error(payload.message || "Streaming error");
           }
@@ -644,6 +664,7 @@ export function FinancialAdvisor() {
               if (v) {
                 setSelectedYear(v);
                 setAudit(null);
+                setAuditModel(null);
                 handleResetChat();
               }
             }}
@@ -799,7 +820,7 @@ export function FinancialAdvisor() {
                 <span className="text-xs text-[#64748b] font-mono">/ 100</span>
               </div>
               <div className="space-y-1 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant="outline"
                     className="border-[rgba(255,255,255,0.12)] text-[#f1f5f9] text-xs"
@@ -807,6 +828,15 @@ export function FinancialAdvisor() {
                     <ShieldCheck className="h-3 w-3 mr-1 text-[#38bdf8]" />
                     {audit.grade}
                   </Badge>
+                  {auditModel && (
+                    <Badge
+                      variant="outline"
+                      className="border-[#38bdf8]/25 bg-[#38bdf8]/10 text-[#7dd3fc] font-mono text-[10px]"
+                    >
+                      <Sparkles className="h-2.5 w-2.5 mr-1" />
+                      {auditModel}
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-sm text-[#e2e8f0] leading-relaxed">
                   {audit.headline}
@@ -977,20 +1007,28 @@ export function FinancialAdvisor() {
                   }`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-[10px] px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`max-w-[85%] rounded-[10px] px-4 py-3 text-sm leading-relaxed ${
                       msg.role === "user"
-                        ? "bg-[#38bdf8]/15 border border-[#38bdf8]/30 text-[#f1f5f9]"
+                        ? "bg-[#38bdf8]/15 border border-[#38bdf8]/30 text-[#f1f5f9] whitespace-pre-wrap"
                         : "bg-[#14171c] border border-[rgba(255,255,255,0.07)] text-[#e2e8f0]"
                     }`}
                   >
-                    {msg.content || (
-                      <span className="inline-flex items-center gap-2 text-xs text-[#94a3b8]">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38bdf8]" />
-                        Analyzing your financial data...
-                      </span>
-                    )}
-                    {msg.isStreaming && msg.content && (
-                      <span className="inline-block w-1.5 h-4 ml-1 bg-[#38bdf8] animate-pulse align-middle" />
+                    <div className="whitespace-pre-wrap">
+                      {msg.content || (
+                        <span className="inline-flex items-center gap-2 text-xs text-[#94a3b8]">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38bdf8]" />
+                          Analyzing your financial data...
+                        </span>
+                      )}
+                      {msg.isStreaming && msg.content && (
+                        <span className="inline-block w-1.5 h-4 ml-1 bg-[#38bdf8] animate-pulse align-middle" />
+                      )}
+                    </div>
+                    {msg.role === "assistant" && msg.model && (
+                      <div className="mt-2.5 pt-2 border-t border-[rgba(255,255,255,0.06)] flex items-center gap-1.5 text-[10px] font-mono text-[#64748b]">
+                        <Sparkles className="h-2.5 w-2.5 text-[#38bdf8]/70" />
+                        <span>{msg.model}</span>
+                      </div>
                     )}
                   </div>
                 </div>
